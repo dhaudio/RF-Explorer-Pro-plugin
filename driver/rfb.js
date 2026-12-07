@@ -1,18 +1,73 @@
 // A small VNC (RFB 3.3 / 3.7 / 3.8) client: just enough to watch a screen.
 //
-// It asks for 32-bit pixels and raw encoding, keeps a copy of the remote
+// It asks for 32-bit pixels, zlib-compressed where the server can (TightVNC
+// can: a sweep's changes shrink from ~3 MB to a fraction), raw otherwise,
+// keeps a copy of the remote
 // framebuffer, and lets the caller ask for (incremental) updates of a region.
 // It never sends a key press or a mouse event: watching the RF Explorer Pro
 // must not touch it.
 
 import net from 'node:net';
+import zlib from 'node:zlib';
 import { vncAuthResponse } from './des.js';
 
 const ENC_RAW = 0;
+const ENC_ZLIB = 6;
 const ENC_DESKTOP_SIZE = -223;
 const ENC_LAST_RECT = -224;
 
 export class RfbError extends Error {}
+
+/**
+ * The zlib encoding: one zlib stream for the whole connection, each rectangle
+ * a flushed piece of it that inflates to raw pixels.
+ */
+class ZlibStream {
+  constructor() {
+    this.inflater = zlib.createInflate();
+    this.chunks = [];
+    this.length = 0;
+    this.waiter = null;
+    this.error = null;
+    this.inflater.on('data', (d) => {
+      this.chunks.push(d);
+      this.length += d.length;
+      this.wake();
+    });
+    this.inflater.on('error', (err) => {
+      this.error = new RfbError(`bad zlib data from the VNC server: ${err.message}`);
+      this.wake();
+    });
+  }
+
+  wake() {
+    const w = this.waiter;
+    if (w && (this.length >= w.n || this.error)) {
+      this.waiter = null;
+      w.resolve();
+    }
+  }
+
+  async inflate(compressed, n) {
+    this.inflater.write(compressed);
+    this.inflater.flush(zlib.constants.Z_SYNC_FLUSH);
+    if (this.length < n) {
+      if (this.error) throw this.error;
+      await new Promise((resolve) => {
+        this.waiter = { n, resolve };
+      });
+      if (this.length < n) throw this.error ?? new RfbError('zlib data from the VNC server ended early');
+    }
+    const buf = Buffer.concat(this.chunks, this.length);
+    this.chunks = buf.length > n ? [buf.subarray(n)] : [];
+    this.length = buf.length - n;
+    return buf.subarray(0, n);
+  }
+
+  close() {
+    this.inflater.destroy();
+  }
+}
 
 /** Buffers socket data and hands out exact byte counts. */
 class Reader {
@@ -165,7 +220,7 @@ export class RfbClient {
     pf[14] = 16;
     pf[15] = 8;
     pf[16] = 0;
-    const encodings = [ENC_RAW, ENC_DESKTOP_SIZE, ENC_LAST_RECT];
+    const encodings = [ENC_ZLIB, ENC_RAW, ENC_DESKTOP_SIZE, ENC_LAST_RECT];
     const se = Buffer.alloc(4 + 4 * encodings.length);
     se[0] = 2; // SetEncodings
     se.writeUInt16BE(encodings.length, 2);
@@ -192,8 +247,17 @@ export class RfbClient {
           const w = h.readUInt16BE(4);
           const ht = h.readUInt16BE(6);
           const enc = h.readInt32BE(8);
-          if (enc === ENC_RAW) {
-            const px = await r.read(w * ht * 4);
+          if (enc === ENC_RAW || enc === ENC_ZLIB) {
+            let px;
+            if (enc === ENC_RAW) {
+              px = await r.read(w * ht * 4);
+            } else {
+              const size = (await r.read(4)).readUInt32BE(0);
+              const compressed = await r.read(size);
+              this.zlib ??= new ZlibStream();
+              px = await this.zlib.inflate(compressed, w * ht * 4);
+              this.zlibRects = (this.zlibRects ?? 0) + 1;
+            }
             for (let row = 0; row < ht; row += 1) {
               this.data.set(px.subarray(row * w * 4, (row + 1) * w * 4), ((y + row) * this.width + x) * 4);
             }
@@ -262,5 +326,6 @@ export class RfbClient {
   close() {
     this.closed = true;
     this.socket?.destroy();
+    this.zlib?.close();
   }
 }

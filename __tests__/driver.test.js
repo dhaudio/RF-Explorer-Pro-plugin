@@ -116,6 +116,41 @@ test('the VNC client receives the screen and its changes, and never sends input'
   assert.equal(await pending, true);
   assert.deepEqual(readAxes(client.frame()), axes);
   assert.equal(server.inputEvents(), 0);
+  assert.ok(server.zlibRects() >= 2, 'the screen came zlib-compressed');
+});
+
+test('a VNC server without zlib still works, with raw pixels', async (t) => {
+  let screen = realScreen().data;
+  const server = await startFakeVnc({ frame: () => screen, zlib: false });
+  t.after(() => server.close());
+  const client = new RfbClient({ host: server.host, port: server.port });
+  await client.connect();
+  t.after(() => client.close());
+  assert.equal(await client.update({ incremental: false }), true);
+  assert.deepEqual(readAxes(client.frame()), REAL_AXES);
+  assert.equal(server.zlibRects(), 0);
+});
+
+test('zlib updates of parts of the screen keep one stream across rectangles', async (t) => {
+  let screen = realScreen().data;
+  const server = await startFakeVnc({ frame: () => screen, piecewise: true });
+  t.after(() => server.close());
+  const client = new RfbClient({ host: server.host, port: server.port });
+  await client.connect();
+  t.after(() => client.close());
+  await client.update({ incremental: false });
+  for (let i = 0; i < 5 && client.updates < 3; i += 1) await client.update({ timeoutMs: 300 });
+  assert.equal(client.updates, 3);
+  assert.deepEqual(Buffer.from(client.frame().data).equals(Buffer.from(screen)), true);
+  const axes = { startHz: 470_000_000, stopHz: 608_000_000, topDbm: -20, bottomDbm: -120, plot: PLOT_FULL_WIDTH };
+  for (let k = 0; k < 3; k += 1) {
+    screen = renderScreen(axes, simulatedSpectrum(axes, k));
+    server.changed();
+    // earlier requests may still be answered first: wait for this screen
+    const same = () => Buffer.from(client.frame().data).equals(Buffer.from(screen));
+    for (let i = 0; i < 10 && !same(); i += 1) await client.update({ timeoutMs: 300 });
+    assert.ok(same(), `screen ${k} arrived intact`);
+  }
 });
 
 test('an unreachable address fails with a specific message', async () => {

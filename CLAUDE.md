@@ -11,7 +11,9 @@ data interface for other software; its only remote interface is VNC. The
 plugin watches the screen over VNC (read-only: it must never send a key or
 pointer event) and reads the analyzer plot.
 
-- `driver/rfb.js` is a minimal RFB client: 32-bit raw pixels, incremental
+- `driver/rfb.js` is a minimal RFB client: 32-bit pixels, zlib encoding
+  (one inflate stream per connection; TightVNC offers it, ~10x less data)
+  with raw as the fallback, incremental
   updates of the whole screen (some servers never answer a partial request),
   paced to one request per 200 ms. VNC password auth uses `driver/des.js`,
   because Node's OpenSSL 3 has no DES.

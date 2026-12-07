@@ -1,10 +1,12 @@
 // A VNC server that shows a given screen, for tests: the plugin connects to it
 // exactly as it would to an RF Explorer Pro. Speaks RFB 3.3, 3.7 or 3.8, with
-// no authentication or with a VNC password (checked for real), raw encoding
-// only (all the plugin asks for).
+// no authentication or with a VNC password (checked for real), raw or zlib
+// encoding (zlib when the client asks for it and the `zlib` option is on, as
+// TightVNC does).
 
 import net from 'node:net';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { vncAuthResponse } from './des.js';
 
 /**
@@ -15,14 +17,19 @@ import { vncAuthResponse } from './des.js';
  * piecewise: like some real servers, answer a full-screen request with the
  * screen split across several updates (top part first), not all at once.
  */
-export async function startFakeVnc({ width = 1280, height = 800, frame, password = null, version: rfb = '3.8', piecewise = false } = {}) {
+export async function startFakeVnc({ width = 1280, height = 800, frame, password = null, version: rfb = '3.8', piecewise = false, zlib: offerZlib = true } = {}) {
   let version = 0;
   const clients = new Set();
 
   const server = net.createServer((socket) => {
-    const client = { socket, sent: -1, pending: [] };
+    const client = { socket, sent: -1, pending: [], useZlib: false, zlibRects: 0 };
+    let deflater = null;
+    let queue = Promise.resolve(); // zlib output must go out in order
     clients.add(client);
-    socket.on('close', () => clients.delete(client));
+    socket.on('close', () => {
+      clients.delete(client);
+      deflater?.destroy();
+    });
     socket.on('error', () => {});
     let buf = Buffer.alloc(0);
     let stage = 'version';
@@ -51,13 +58,33 @@ export async function startFakeVnc({ width = 1280, height = 800, frame, password
       head.writeUInt16BE(y, 6);
       head.writeUInt16BE(w, 8);
       head.writeUInt16BE(h, 10);
-      head.writeInt32BE(0, 12);
       const px = Buffer.alloc(w * h * 4);
       for (let r = 0; r < h; r += 1) {
         px.set(screen.subarray(((y + r) * width + x) * 4, ((y + r) * width + x + w) * 4), r * w * 4);
       }
-      socket.write(Buffer.concat([head, px]));
       client.sent = version;
+      if (!client.useZlib) {
+        head.writeInt32BE(0, 12);
+        queue = queue.then(() => socket.write(Buffer.concat([head, px])));
+        return;
+      }
+      head.writeInt32BE(6, 12);
+      deflater ??= zlib.createDeflate();
+      queue = queue.then(() => new Promise((resolve) => {
+        const out = [];
+        const onData = (d) => out.push(d);
+        deflater.on('data', onData);
+        deflater.write(px);
+        deflater.flush(zlib.constants.Z_SYNC_FLUSH, () => {
+          deflater.off('data', onData);
+          const body = Buffer.concat(out);
+          const len = Buffer.alloc(4);
+          len.writeUInt32BE(body.length);
+          if (!socket.destroyed) socket.write(Buffer.concat([head, len, body]));
+          client.zlibRects += 1;
+          resolve();
+        });
+      }));
     };
     client.flush = () => {
       const waiting = client.pending;
@@ -131,6 +158,9 @@ export async function startFakeVnc({ width = 1280, height = 800, frame, password
             if (buf.length < 4) return;
             const n = buf.readUInt16BE(2);
             if (buf.length < 4 + 4 * n) return;
+            const asked = [];
+            for (let i = 0; i < n; i += 1) asked.push(buf.readInt32BE(4 + 4 * i));
+            client.useZlib = offerZlib && asked.includes(6);
             buf = buf.subarray(4 + 4 * n);
           } else if (type === 3) {
             if (buf.length < 10) return;
@@ -174,6 +204,11 @@ export async function startFakeVnc({ width = 1280, height = 800, frame, password
     changed() {
       version += 1;
       for (const c of clients) c.flush();
+    },
+    zlibRects() {
+      let n = 0;
+      for (const c of clients) n += c.zlibRects;
+      return n;
     },
     inputEvents() {
       let n = 0;

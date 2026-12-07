@@ -33,6 +33,7 @@ const BAD_FRAMES_BEFORE_WARNING = 3;
 /** No new picture for this long while sweeping: the Pro is paused. Slow
  *  sweeps (wide span, narrow RBW) get more time: four sweep times at least. */
 const FROZEN_SWEEPS = 4;
+const SWEEP_TIME_FLOOR_MS = 3_000;
 const frozenMs = () => Number(process.env.SB_RFEPRO_FROZEN_MS) || 10_000;
 /** The layout in driver/layout.js was measured on this firmware. */
 const TESTED_FIRMWARE = '1.25';
@@ -161,7 +162,8 @@ class RfExplorerProAdapter {
     this.axes = withOverrides(this.screenAxes, this.controls, this.plot);
     if (this.axes) {
       logLine('info', `${this.source.address}: ${MHZ(this.axes.startHz)}-${MHZ(this.axes.stopHz)} MHz, ` +
-        `${this.axes.topDbm} to ${this.axes.bottomDbm} dBm`);
+        `${this.axes.topDbm} to ${this.axes.bottomDbm} dBm, ` +
+        `VNC ${this.source.client?.zlibRects ? 'zlib-compressed' : 'uncompressed'}`);
       this.clearWarning('axes');
     } else {
       this.setWarning('axes', 'critical', this.unreadableMessage());
@@ -278,7 +280,9 @@ class RfExplorerProAdapter {
       stopHz: this.effective.stopHz,
       pointCount: points,
       controls: { ...this.controls, detector: this.detector },
-      resolved: { sweepTimeMs: Math.round(this.sweepMs ?? 1_500) },
+      // a screen read over VNC arrives unevenly: a gap of a second or two is
+      // normal and must not read as a stall in SoundBase
+      resolved: { sweepTimeMs: Math.round(Math.max(SWEEP_TIME_FLOOR_MS, 2 * (this.sweepMs ?? 0))) },
     };
   }
 

@@ -69,6 +69,17 @@ dentro de `rf-explorer-pro-plugin`; la ruta exacta sale en el aviso y en el
 log). Envía esa imagen con tu versión de firmware en un informe: es lo que hace
 falta para adaptar el plugin a una pantalla distinta.
 
+## Velocidad
+
+El plugin va tan rápido como le llegan las imágenes por VNC:
+
+- En el **TightVNC Server** del Pro, pestaña **Server**, baja **Screen polling
+  cycle** de 1000 ms a **100–200 ms**. Es el ajuste que más se nota.
+- Mejor por **cable** que por WiFi.
+- Desde la 0.1.5 el plugin pide las imágenes comprimidas (zlib, que TightVNC
+  admite): unas 10 veces menos datos por barrido. El log dice
+  `VNC zlib-compressed` al conectar.
+
 ## Limitaciones
 
 - **La resolución es la de la pantalla**: 1181 puntos en el rango del Pro con
