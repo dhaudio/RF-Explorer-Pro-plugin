@@ -196,10 +196,9 @@ class RfExplorerProAdapter {
               { id: 'green', label: 'Green (filled trace)' },
             ],
             help:
-              'Which trace on the Pro\'s screen becomes the trace in SoundBase. The **yellow** line is ' +
-              'the Pro\'s real-time trace and the one to use. **Auto** reads it when it is on the ' +
-              'screen and otherwise the **green** filled trace, read at its top; on firmware 1.25 ' +
-              'the green trace sits about 10 dB below the yellow one.',
+              'Which trace on the Pro\'s screen becomes the trace in SoundBase: the one whose colour ' +
+              'is set for **Realtime** in the Pro\'s Device Display settings (yellow by default). ' +
+              '**Auto** reads yellow when it is on the screen, otherwise green, at the top of the trace.',
           },
           ...['axisStartMHz', 'axisStopMHz', 'axisTopDbm', 'axisBottomDbm'].map((id) => ({
             id,
@@ -390,9 +389,9 @@ class RfExplorerProAdapter {
           this.clearWarning('trace');
           if (read.color === 'green' && this.traceColor === 'auto') {
             this.setWarning('green', 'info',
-              'The yellow real-time trace is not on the Pro\'s screen, so the green trace is read ' +
-              'instead. Its levels can differ from the real-time trace (on firmware 1.25 it sits about ' +
-              '10 dB lower). Turn on the real-time trace on the Pro for live levels.');
+              'No yellow trace is on the Pro\'s screen, so the green trace is read instead. That is ' +
+              'right when green is the Realtime colour in the Pro\'s Device Display settings. If green ' +
+              'is another trace there (Minimum, for example), levels read low: set Realtime to yellow.');
           } else {
             this.clearWarning('green');
           }

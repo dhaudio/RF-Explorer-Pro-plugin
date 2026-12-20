@@ -34,7 +34,8 @@ pointer event) and reads the analyzer plot.
   layout gets supported.
 - `driver/trace.js` takes the yellow real-time trace, one point per plot column;
   with `traceColor` auto and no yellow on screen, it reads the green filled
-  trace at its top (an `info` warning says so: on 1.25 it sits ~10 dB lower).
+  trace at its top (an `info` warning says so). Trace colours are user settings
+  on the Pro (Device Display): Realtime is yellow by default; one user has it green.
 - `driver/layout.js` holds the screen geometry for firmware 1.25 (1280x800).
 - A range change on the Pro is noticed while sweeping and in `applyConfig`;
   the adapter calls `onFatal` so the device reopens with new capabilities.
