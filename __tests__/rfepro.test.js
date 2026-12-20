@@ -100,7 +100,7 @@ test('the range comes from the Pro\'s own screen labels', async () => {
   const caps = (await listed(DEVICE_ID)).capabilities;
   assert.equal(caps.minFrequencyHz, 469_886_000);
   assert.equal(caps.maxFrequencyHz, 700_086_000);
-  assert.deepEqual(caps.controls.map((c) => c.id), ['detector', 'axisStartMHz', 'axisStopMHz', 'axisTopDbm', 'axisBottomDbm']);
+  assert.deepEqual(caps.controls.map((c) => c.id), ['detector', 'traceColor', 'axisStartMHz', 'axisStopMHz', 'axisTopDbm', 'axisBottomDbm']);
 });
 
 test('asking beyond the Pro\'s span is clamped to it, and a part of it is cut out', async () => {
@@ -293,6 +293,60 @@ test('an unrecognisable screen: the reason and a picture are given, and manual v
   const tr = await traceAfter(0, path);
   assert.equal(tr.status, 200);
   assert.ok(Math.max(...tr.body.amplitudesDbm) > -50);
+});
+
+/** The real wide screen with the yellow line (and the red fill above it)
+ *  painted black: only the green filled trace is left, as some users see it. */
+function greenOnlyScreen() {
+  const data = realScreenWide().data;
+  for (let y = 38; y <= 495; y += 1) {
+    for (let x = 55; x <= 1235; x += 1) {
+      const i = (y * 1280 + x) * 4;
+      const R = data[i + 2];
+      const G = data[i + 1];
+      const B = data[i];
+      const green = G >= 100 && R <= 120 && G - R >= 60 && G - B >= 40;
+      const grey = Math.abs(R - G) < 20 && Math.abs(G - B) < 20;
+      if (!green && !grey) data[i] = data[i + 1] = data[i + 2] = 0;
+    }
+  }
+  return data;
+}
+
+test('with only the green trace on the Pro, it is read and an info notice says so', async (t) => {
+  const data = greenOnlyScreen();
+  const other = await startFakeVnc({ frame: () => data });
+  t.after(() => other.close());
+  const timer = setInterval(() => {
+    data[(20 * 1280 + 700) * 4] ^= 1;
+    other.changed();
+  }, 80);
+  t.after(() => clearInterval(timer));
+  const id = `net:${other.host}:green`;
+  const path = `/devices/${encodeURIComponent(id)}`;
+  await request('POST', '/devices', { id, product: PRODUCT, config: { host: other.host, port: other.port } });
+  t.after(() => request('DELETE', path));
+  const cfg = await configure({}, path);
+  assert.equal(cfg.status, 200, JSON.stringify(cfg.body));
+  assert.equal(cfg.body.controls.traceColor, 'auto');
+  await sweeping(t, path);
+  const tr = await traceAfter(0, path);
+  assert.equal(tr.status, 200);
+  assert.equal(tr.body.amplitudesDbm.length, 1181);
+  const d = await until(async () => {
+    const x = await listed(id);
+    return x?.status.warnings?.some((w) => w.id === 'green') ? x : null;
+  }, { what: 'the green-trace notice' });
+  assert.equal(d.status.warnings.find((w) => w.id === 'green').severity, 'info');
+  assert.ok(!d.status.warnings.some((w) => w.id === 'trace'));
+
+  // asking for yellow only: nothing to read, and the warning says what to do
+  await configure({ controls: { traceColor: 'yellow' } }, path);
+  const w = await until(async () => {
+    const x = await listed(id);
+    return x?.status.warnings?.find((v) => v.id === 'trace') ?? null;
+  }, { what: 'the no-trace warning' });
+  assert.match(w.message, /Trace to read/);
 });
 
 test('a frozen screen (Hold on the Pro) raises a critical warning', async (t) => {

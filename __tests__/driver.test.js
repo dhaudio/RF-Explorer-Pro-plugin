@@ -245,3 +245,18 @@ export function eraseFrame(data, plot) {
     }
   }
 }
+
+test('auto reads the yellow line when it is there; the green fill is read at its top', async () => {
+  const { readTrace } = await import('../driver/trace.js');
+  const yellow = readTrace(realScreenWide(), WIDE_AXES);
+  assert.equal(yellow.color, 'yellow');
+  const green = readTrace(realScreenWide(), WIDE_AXES, { color: 'green' });
+  assert.equal(green.color, 'green');
+  // the fill runs to the bottom: center would sit mid-fill, so it reads the top too
+  const greenCenter = readTrace(realScreenWide(), WIDE_AXES, { color: 'green', detector: 'center' });
+  // (a few columns hold only a stray fragment of green, under a marker label)
+  const same = green.amps.filter((v, i) => v === greenCenter.amps[i]).length;
+  assert.ok(same >= 0.98 * green.amps.length, `${same} of ${green.amps.length}`);
+  const below = yellow.amps.map((v, i) => v - green.amps[i]).sort((a, b) => a - b);
+  assert.ok(below[Math.floor(below.length / 2)] > 3, 'green sits below yellow on firmware 1.25');
+});

@@ -28,6 +28,19 @@ export const columnsOf = (plot) => plot.right - plot.left + 1;
 export const TRACE_COLORS = [[255, 255, 0]];
 export const COLOR_TOLERANCE = 70;
 
+/**
+ * The traces the plugin can read, in the order `auto` tries them. Yellow is
+ * the Pro's real-time line. Green is the filled trace the Pro draws below it
+ * (measured on firmware 1.25: 8/183/93 at the top, darker towards the
+ * bottom); some users have only that one on screen, so it is read from the
+ * top of the fill.
+ */
+const TOL2 = COLOR_TOLERANCE * COLOR_TOLERANCE;
+export const TRACES = {
+  yellow: (R, G, B) => (R - 255) ** 2 + (G - 255) ** 2 + B * B <= TOL2,
+  green: (R, G, B) => G >= 100 && R <= 120 && G - R >= 60 && G - B >= 40,
+};
+
 /** Fraction of columns that must contain the trace for a frame to count. */
 export const MIN_COVERAGE = 0.6;
 

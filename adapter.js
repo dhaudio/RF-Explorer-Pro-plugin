@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import { columnsOf, findPlot, guessPlot } from './driver/layout.js';
 import { encodePng } from './driver/png.js';
 import { SimulatedScreenSource, VncScreenSource } from './driver/sources.js';
-import { TraceNotFound, columnHz, extractTrace, resamplePeak } from './driver/trace.js';
+import { TraceNotFound, columnHz, readTrace, resamplePeak } from './driver/trace.js';
 
 // MUST be a deviceTypeId declared in soundbase-plugin.json; a test checks it.
 export const PRODUCT = 'plugin:rf-explorer-pro/rfepro';
@@ -188,6 +188,19 @@ class RfExplorerProAdapter {
               'Pro\'s markers. **Center of line** is closer to the markers on noise but can take ' +
               'about 2 dB off peaks.',
           },
+          {
+            id: 'traceColor', type: 'dropdown', label: 'Trace to read', default: 'auto',
+            choices: [
+              { id: 'auto', label: 'Auto (yellow, else green)' },
+              { id: 'yellow', label: 'Yellow (real-time line)' },
+              { id: 'green', label: 'Green (filled trace)' },
+            ],
+            help:
+              'Which trace on the Pro\'s screen becomes the trace in SoundBase. The **yellow** line is ' +
+              'the Pro\'s real-time trace and the one to use. **Auto** reads it when it is on the ' +
+              'screen and otherwise the **green** filled trace, read at its top; on firmware 1.25 ' +
+              'the green trace sits about 10 dB below the yellow one.',
+          },
           ...['axisStartMHz', 'axisStopMHz', 'axisTopDbm', 'axisBottomDbm'].map((id) => ({
             id,
             type: 'number',
@@ -242,6 +255,7 @@ class RfExplorerProAdapter {
     }
     this.controls = { ...(cfg.controls ?? {}) };
     this.detector = this.controls.detector === 'center' ? 'center' : 'peak';
+    this.traceColor = ['yellow', 'green'].includes(this.controls.traceColor) ? this.controls.traceColor : 'auto';
     // with manual axis values, a frame that cannot be found must not block them
     const plot = this.plot ?? (this.lastFrame ? guessPlot(this.lastFrame) : null);
     this.axes = withOverrides(this.screenAxes, this.controls, plot);
@@ -279,7 +293,7 @@ class RfExplorerProAdapter {
       startHz: this.effective.startHz,
       stopHz: this.effective.stopHz,
       pointCount: points,
-      controls: { ...this.controls, detector: this.detector },
+      controls: { ...this.controls, detector: this.detector, traceColor: this.traceColor },
       // a screen read over VNC arrives unevenly: a gap of a second or two is
       // normal and must not read as a stall in SoundBase
       resolved: { sweepTimeMs: Math.round(Math.max(SWEEP_TIME_FLOOR_MS, 2 * (this.sweepMs ?? 0))) },
@@ -370,16 +384,26 @@ class RfExplorerProAdapter {
 
         let amps;
         try {
-          amps = extractTrace(frame, this.axes, { detector: this.detector });
+          const read = readTrace(frame, this.axes, { detector: this.detector, color: this.traceColor });
+          amps = read.amps;
           badTrace = 0;
           this.clearWarning('trace');
+          if (read.color === 'green' && this.traceColor === 'auto') {
+            this.setWarning('green', 'info',
+              'The yellow real-time trace is not on the Pro\'s screen, so the green trace is read ' +
+              'instead. Its levels can differ from the real-time trace (on firmware 1.25 it sits about ' +
+              '10 dB lower). Turn on the real-time trace on the Pro for live levels.');
+          } else {
+            this.clearWarning('green');
+          }
         } catch (err) {
           if (!(err instanceof TraceNotFound)) throw err;
           badTrace += 1;
           if (badTrace >= BAD_FRAMES_BEFORE_WARNING) {
             this.setWarning('trace', 'warning',
-              `The yellow real-time trace cannot be found on the Pro's screen (${err.message}). ` +
-              'Keep the real-time trace visible on the Pro.');
+              `No trace can be found on the Pro's screen (${err.message}). ` +
+              'Keep the real-time trace (yellow) visible on the Pro, or choose the trace to read in ' +
+              'the "Trace to read" setting.');
           }
           continue;
         }

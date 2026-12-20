@@ -1,6 +1,6 @@
 // Screen pixels -> trace in dBm.
 
-import { COLOR_TOLERANCE, IGNORE_LAST_COLUMNS, MIN_COVERAGE, TRACE_COLORS, columnsOf } from './layout.js';
+import { IGNORE_LAST_COLUMNS, MIN_COVERAGE, TRACES, columnsOf } from './layout.js';
 
 export class TraceNotFound extends Error {}
 
@@ -8,58 +8,72 @@ export class TraceNotFound extends Error {}
  * One amplitude per plot column, in dBm. axes.plot is the plot rectangle the
  * axes were read from (driver/axes.js).
  *
- * In each column, the trace pixels are those within COLOR_TOLERANCE of the
- * trace colour. `peak` takes the highest of them: the Pro draws a connected
- * line, so a column also holds part of the segment to its neighbour, and the
- * peak never reads low (on noise it reads a little high). `center` takes the
- * middle of them, closer to the Pro's own single-point markers on noise.
- * Columns with no trace pixel (under a marker line) are interpolated.
+ * In each column, the trace pixels are those of the trace's colour
+ * (layout.js TRACES). `peak` takes the highest of them: the Pro draws a
+ * connected line, so a column also holds part of the segment to its
+ * neighbour, and the peak never reads low (on noise it reads a little high).
+ * `center` takes the middle of them, closer to the Pro's own single-point
+ * markers on noise. A filled trace (one that runs down to the bottom of the
+ * plot) is always read at its top. Columns with no trace pixel (under a
+ * marker line) are interpolated.
+ *
+ * color: 'yellow', 'green', or 'auto' (yellow when it is on the screen,
+ * otherwise green). Returns { amps, color }.
  */
-export function extractTrace(frame, axes, { detector = 'peak' } = {}) {
+export function readTrace(frame, axes, { detector = 'peak', color = 'auto' } = {}) {
   const PLOT = axes.plot;
   const COLUMNS = columnsOf(PLOT);
   const rows = PLOT.bottom - PLOT.top + 1;
-  const row = new Float64Array(COLUMNS).fill(NaN);
-  const tol2 = COLOR_TOLERANCE * COLOR_TOLERANCE;
+  const names = color === 'auto' ? Object.keys(TRACES) : [color in TRACES ? color : 'yellow'];
+  const tests = names.map((n) => TRACES[n]);
+  const per = names.map(() => ({ row: new Float64Array(COLUMNS).fill(NaN), found: 0 }));
   const { width, data } = frame;
-  let found = 0;
-  for (let c = 0; c < COLUMNS; c += 1) {
+  const first = new Int32Array(names.length);
+  const last = new Int32Array(names.length);
+  const sum = new Float64Array(names.length);
+  const count = new Int32Array(names.length);
+  for (let c = 0; c < COLUMNS - IGNORE_LAST_COLUMNS; c += 1) {
     const x = PLOT.left + c;
-    if (c >= COLUMNS - IGNORE_LAST_COLUMNS) continue;
-    let first = -1;
-    let sum = 0;
-    let n = 0;
+    first.fill(-1);
+    sum.fill(0);
+    count.fill(0);
     for (let r = 0; r < rows; r += 1) {
-      const y = PLOT.top + r;
-      const i = (y * width + x) * 4;
+      const i = ((PLOT.top + r) * width + x) * 4;
       const R = data[i + 2];
       const G = data[i + 1];
       const B = data[i];
-      for (const [cr, cg, cb] of TRACE_COLORS) {
-        const d = (R - cr) ** 2 + (G - cg) ** 2 + (B - cb) ** 2;
-        if (d <= tol2) {
-          if (first < 0) first = r;
-          sum += r;
-          n += 1;
-          break;
-        }
+      for (let k = 0; k < tests.length; k += 1) {
+        if (!tests[k](R, G, B)) continue;
+        if (first[k] < 0) first[k] = r;
+        last[k] = r;
+        sum[k] += r;
+        count[k] += 1;
       }
     }
-    if (n > 0) {
-      row[c] = detector === 'center' ? sum / n : first;
-      found += 1;
+    for (let k = 0; k < tests.length; k += 1) {
+      const n = count[k];
+      if (n === 0) continue;
+      const filled = last[k] >= rows - 4 && n >= 0.5 * (rows - first[k]);
+      per[k].row[c] = detector === 'center' && !filled ? sum[k] / n : first[k];
+      per[k].found += 1;
     }
   }
-  if (found < MIN_COVERAGE * COLUMNS) {
-    throw new TraceNotFound(
-      `the trace is visible in only ${Math.round((100 * found) / COLUMNS)}% of the plot`
-    );
+  const pick = per.findIndex((p) => p.found >= MIN_COVERAGE * COLUMNS);
+  if (pick < 0) {
+    const seen = names.map((n, k) => `${n} ${Math.round((100 * per[k].found) / COLUMNS)}%`).join(', ');
+    throw new TraceNotFound(`the trace is visible in only ${seen.replace(/^yellow /, '')} of the plot`);
   }
+  const row = per[pick].row;
   interpolateGaps(row);
   const span = axes.topDbm - axes.bottomDbm;
-  const out = new Array(COLUMNS);
-  for (let c = 0; c < COLUMNS; c += 1) out[c] = axes.topDbm - (row[c] / (rows - 1)) * span;
-  return out;
+  const amps = new Array(COLUMNS);
+  for (let c = 0; c < COLUMNS; c += 1) amps[c] = axes.topDbm - (row[c] / (rows - 1)) * span;
+  return { amps, color: names[pick] };
+}
+
+/** readTrace's amplitudes alone. */
+export function extractTrace(frame, axes, options) {
+  return readTrace(frame, axes, options).amps;
 }
 
 function interpolateGaps(v) {

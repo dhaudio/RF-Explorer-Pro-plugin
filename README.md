@@ -58,6 +58,11 @@ En los controles del live scan aparecen:
   cada columna, así que nunca se pierde una señal; sobre el ruido lee unos dB
   por encima de los marcadores del Pro. **Center of line** se parece más a los
   marcadores sobre el ruido, a costa de unos 2 dB en los picos.
+- **Trace to read**: **Auto** (por defecto) lee la línea **amarilla** (tiempo
+  real) y, si no está en la pantalla del Pro, la traza **verde** rellena,
+  leída por arriba. En el firmware 1.25 la verde queda unos 10 dB por debajo
+  de la amarilla, así que cuando se lee la verde sale un aviso informativo.
+  Para niveles en vivo, ten la traza en tiempo real visible en el Pro.
 - **Pro start / stop / top / bottom (manual)**: se dejan **vacíos**. Solo hacen
   falta si el plugin avisa de que no puede leer los ejes; entonces se escriben
   los números que muestra el Pro (los cuatro). Funcionan aunque el plugin no
